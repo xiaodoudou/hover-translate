@@ -39,6 +39,27 @@ page shows which provider served the last block and how long it took, text and i
 separately; for text that is the whole wait, naming any provider that failed or was skipped on the
 way.
 
+### Your own LLM
+
+If you already pay for a model, or run one yourself, it can sit in that list too. Under **Your own
+providers** on the settings page, add a name, an API base URL, a key and a model; temperature, max
+tokens and any other request parameters are optional. Anything that speaks the OpenAI Chat
+Completions API works: OpenAI, DeepSeek, Qwen on DashScope, OpenRouter, or a local llama.cpp, vLLM,
+LM Studio or Ollama server.
+
+A new provider goes to the top of the order and fails over like the built-in ones. The extension
+asks for permission to reach that one host when you save it. The key is kept in the extension's
+local storage: it is not synced, content scripts never read it, and it is only sent to the URL it was
+saved with.
+
+The model is asked for a JSON reply and told to keep the numbered `<bN>` markers. A reply that is not
+JSON, or that loses markers, counts as a failure the same way it does for any other provider. Small
+local models are the ones most likely to trip on this. Reasoning models work, but they are slow for
+something you read while hovering; turn the thinking off in the extra parameters where the server
+supports it (`{"chat_template_kwargs": {"enable_thinking": false}}` on llama.cpp and vLLM).
+
+Ollama refuses requests from extensions unless it is started with `OLLAMA_ORIGINS=chrome-extension://*`.
+
 ## Images
 
 Words in an image are pixels, so they have to be read before they can be translated. Pointing at an
@@ -292,6 +313,12 @@ Failover and the cool-down against a stubbed network:
 
 ```bash
 node test/cooldown.test.mjs
+```
+
+A custom OpenAI-compatible provider against a stubbed endpoint:
+
+```bash
+node test/custom.test.mjs
 ```
 
 Package sanity, no browser needed:

@@ -1357,6 +1357,65 @@ try {
   await onPage(`document.querySelectorAll('#quick-rows li')[1].querySelectorAll('button')[0].click()`);
   await sleep(300);
 
+  // A provider of the user's own: added through the form, stored locally with its key, and put at the
+  // top of the order that is synced, which only ever carries its id.
+  console.log("\na provider of your own is added, joins the order, and keeps its key local");
+  await onPage(`(() => {
+    document.getElementById('custom-add').click();
+    const set = (id, value) => { document.getElementById(id).value = value; };
+    set('custom-name', 'My LLM');
+    set('custom-url', 'https://llm.example/v1/');
+    set('custom-key', 'sk-secret');
+    set('custom-model', 'test-model');
+    set('custom-temperature', '0.3');
+    set('custom-params', '{"top_p": 0.9}');
+    document.getElementById('custom-form').requestSubmit();
+  })()`);
+  await sleep(800);
+  const added = await onPage(`(async () => {
+    const { customProviders } = await chrome.storage.local.get('customProviders');
+    const sync = await chrome.storage.sync.get(null);
+    return { saved: customProviders, order: sync.providerOrder, syncHasKey: JSON.stringify(sync).includes('sk-secret'),
+             rows: [...document.querySelectorAll('#providers li .provider-name')].map((n) => n.textContent),
+             listed: document.querySelectorAll('#custom-list li').length,
+             formHidden: document.getElementById('custom-form').hidden }; })()`);
+  console.log("   ", JSON.stringify({ ...added, saved: added.saved?.map((p) => ({ ...p, apiKey: "***" })) }));
+  const mine = added.saved?.[0];
+  check("it is stored locally with what the form said",
+    mine?.name === "My LLM" && mine.baseUrl === "https://llm.example/v1" && mine.apiKey === "sk-secret" &&
+      mine.model === "test-model" && mine.temperature === 0.3 && mine.params?.top_p === 0.9,
+    JSON.stringify(mine));
+  check("goes to the top of the provider order", added.order?.[0] === mine?.id && /^custom:/.test(mine?.id),
+    JSON.stringify(added.order));
+  check("and its key is nowhere in synced storage", added.syncHasKey === false);
+  check("it shows in the provider list by name", added.rows[0] === "My LLM" && added.rows.length === 4,
+    JSON.stringify(added.rows));
+  check("and in its own list, with the form closed", added.listed === 1 && added.formHidden === true);
+
+  const refused = await onPage(`(() => {
+    document.getElementById('custom-add').click();
+    document.getElementById('custom-name').value = 'Bad';
+    document.getElementById('custom-url').value = 'ftp://nope';
+    document.getElementById('custom-model').value = 'x';
+    document.getElementById('custom-form').requestSubmit();
+    const error = document.getElementById('custom-error');
+    const out = { hidden: error.hidden, text: error.textContent };
+    document.getElementById('custom-cancel').click();
+    return out; })()`);
+  check("a URL that is not http or https is refused in the form", !refused.hidden && /http/.test(refused.text),
+    JSON.stringify(refused));
+
+  await onPage(`(() => { window.confirm = () => true;
+    [...document.querySelectorAll('#custom-list button')].find((b) => b.textContent === 'Delete').click(); })()`);
+  await sleep(600);
+  const deleted = await onPage(`(async () => ({
+    saved: (await chrome.storage.local.get('customProviders')).customProviders,
+    order: (await chrome.storage.sync.get('providerOrder')).providerOrder,
+    rows: document.querySelectorAll('#providers li').length }))()`);
+  check("deleting it takes it out of storage and the order",
+    deleted.saved?.length === 0 && !deleted.order?.some((id) => /^custom:/.test(id)) && deleted.rows === 3,
+    JSON.stringify(deleted));
+
   // The point of the page: a control changed here is stored, which is the whole of how it reaches a
   // tab that is already open, since the content script listens for exactly that.
   await onPage(`(() => { const el = document.getElementById('toasts');

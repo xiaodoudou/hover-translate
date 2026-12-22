@@ -21,6 +21,13 @@ const PROVIDER_LABELS = {
 };
 
 const ALL_PROVIDERS = ["alibaba", "google", "mymemory"];
+const CUSTOM_PREFIX = "custom:";
+// The user's own Chat Completions endpoints, keys included. Local, never sync: see background.js.
+let customs = [];
+const textProviders = () => [...ALL_PROVIDERS, ...customs.map((provider) => provider.id)];
+const labelCustoms = () => {
+  for (const provider of customs) PROVIDER_LABELS[provider.id] = provider.name;
+};
 const ALL_OCR_PROVIDERS = ["youdao", "lens", "yandex"];
 // Filled in by the Test button: id -> { ok, detail }
 const verdicts = new Map();
@@ -56,7 +63,7 @@ const QUICK_LABELS = {
 };
 
 // The list is the failover order: enabled ids first, in the user's order, disabled ones after.
-function renderProviders(order, onChange, listId = "providers", all = ALL_PROVIDERS) {
+function renderProviders(order, onChange, listId = "providers", all = textProviders()) {
   const enabled = order.filter((id) => all.includes(id));
   const rows = [...enabled, ...all.filter((id) => !enabled.includes(id))];
   const list = $(listId);
@@ -75,7 +82,7 @@ function renderProviders(order, onChange, listId = "providers", all = ALL_PROVID
 
     const name = document.createElement("span");
     name.className = "provider-name";
-    name.textContent = PROVIDER_LABELS[id];
+    name.textContent = PROVIDER_LABELS[id] || id;
     if (!on) name.classList.add("off");
 
     const note = document.createElement("small");
@@ -188,6 +195,9 @@ async function main() {
   for (const [code, name] of LANGUAGES) $("target").append(new Option(`${name} (${code})`, code));
 
   const settings = await getSettings();
+  ({ customProviders: customs = [] } = await chrome.storage.local.get("customProviders"));
+  if (!Array.isArray(customs)) customs = [];
+  labelCustoms();
   $("target").value = settings.targetLang;
   $("mode").value = settings.displayMode;
   $("clipped").value = settings.clippedLines;
@@ -393,7 +403,7 @@ async function main() {
     verdicts.clear();
     paint(currentOrder);
 
-    for (const id of ALL_PROVIDERS) {
+    for (const id of textProviders()) {
       try {
         const started = Date.now();
         const response = await chrome.runtime.sendMessage({
@@ -418,6 +428,14 @@ async function main() {
     button.disabled = false;
     button.textContent = "Test providers";
   });
+  setupCustom({
+    getOrder: () => currentOrder,
+    setOrder: (next) => {
+      setSettings({ providerOrder: next });
+      paint(next);
+    },
+  });
+
   $("version").textContent = `Version ${chrome.runtime.getManifest().version}`;
   $("minloading").value = settings.minLoadingMs;
   $("minloading-value").textContent = `${settings.minLoadingMs} ms`;
@@ -447,6 +465,188 @@ async function main() {
     setSettings({ minLoadingMs: Number(e.target.value) });
   });
   $("toasts").addEventListener("change", (e) => setSettings({ toastPosition: e.target.value }));
+}
+
+// Match patterns carry no port, so one grant covers a local server whatever port it listens on.
+const originPattern = (baseUrl) => {
+  const url = new URL(baseUrl);
+  return `${url.protocol}//${url.hostname}/*`;
+};
+
+function setupCustom({ getOrder, setOrder }) {
+  const form = $("custom-form");
+  let editing = null;
+
+  const saveCustoms = () => {
+    labelCustoms();
+    return chrome.storage.local.set({ customProviders: customs });
+  };
+
+  const renderList = async () => {
+    const list = $("custom-list");
+    list.replaceChildren();
+    for (const provider of customs) {
+      const item = document.createElement("li");
+
+      const name = document.createElement("span");
+      name.className = "provider-name";
+      name.textContent = provider.name;
+
+      const note = document.createElement("small");
+      note.textContent = `${provider.model} at ${new URL(provider.baseUrl).host}`;
+      note.title = provider.baseUrl;
+
+      const buttons = [];
+      const allowed = await chrome.permissions
+        .contains({ origins: [originPattern(provider.baseUrl)] })
+        .catch(() => false);
+      if (!allowed) {
+        // Refused or revoked: every request to it would fail, so the repair sits on the row itself.
+        const grant = document.createElement("button");
+        grant.textContent = "Allow access";
+        grant.title = `Lets the extension reach ${new URL(provider.baseUrl).host}`;
+        grant.addEventListener("click", async () => {
+          await chrome.permissions.request({ origins: [originPattern(provider.baseUrl)] }).catch(() => false);
+          renderList();
+        });
+        buttons.push(grant);
+      }
+
+      const edit = document.createElement("button");
+      edit.textContent = "Edit";
+      edit.addEventListener("click", () => openForm(provider));
+
+      const remove = document.createElement("button");
+      remove.textContent = "Delete";
+      remove.addEventListener("click", async () => {
+        if (!confirm(`Delete ${provider.name}? Its API key is deleted with it.`)) return;
+        customs = customs.filter((p) => p.id !== provider.id);
+        delete PROVIDER_LABELS[provider.id];
+        verdicts.delete(provider.id);
+        await saveCustoms();
+        setOrder(getOrder().filter((id) => id !== provider.id));
+        if (editing?.id === provider.id) closeForm();
+        renderList();
+      });
+
+      item.append(name, note, ...buttons, edit, remove);
+      list.append(item);
+    }
+  };
+
+  const fields = {
+    name: $("custom-name"),
+    baseUrl: $("custom-url"),
+    apiKey: $("custom-key"),
+    model: $("custom-model"),
+    temperature: $("custom-temperature"),
+    maxTokens: $("custom-max-tokens"),
+    params: $("custom-params"),
+  };
+
+  const showError = (message) => {
+    $("custom-error").textContent = message;
+    $("custom-error").hidden = !message;
+  };
+
+  function openForm(provider = null) {
+    editing = provider;
+    fields.name.value = provider?.name || "";
+    fields.baseUrl.value = provider?.baseUrl || "";
+    fields.apiKey.value = provider?.apiKey || "";
+    fields.model.value = provider?.model || "";
+    fields.temperature.value = provider?.temperature ?? "";
+    fields.maxTokens.value = provider?.maxTokens ?? "";
+    fields.params.value = provider?.params && Object.keys(provider.params).length
+      ? JSON.stringify(provider.params)
+      : "";
+    showError("");
+    form.hidden = false;
+    $("custom-add").hidden = true;
+    fields.name.focus();
+  }
+
+  function closeForm() {
+    editing = null;
+    form.hidden = true;
+    $("custom-add").hidden = false;
+    showError("");
+  }
+
+  // Everything the request needs is checked here, so the worker never has to explain a bad setting.
+  function readForm() {
+    const name = fields.name.value.trim();
+    const model = fields.model.value.trim();
+    if (!name) throw new Error("A name is needed.");
+    if (!model) throw new Error("A model is needed.");
+    let url;
+    try {
+      url = new URL(fields.baseUrl.value.trim());
+    } catch {
+      throw new Error("The API base URL is not a URL.");
+    }
+    if (!/^https?:$/.test(url.protocol)) throw new Error("The API base URL must start with http:// or https://.");
+    const number = (input) => (input.value.trim() === "" ? undefined : Number(input.value));
+    const temperature = number(fields.temperature);
+    const maxTokens = number(fields.maxTokens);
+    if (temperature !== undefined && !(temperature >= 0 && temperature <= 2)) {
+      throw new Error("Temperature goes from 0 to 2.");
+    }
+    if (maxTokens !== undefined && !(Number.isInteger(maxTokens) && maxTokens > 0)) {
+      throw new Error("Max tokens must be a whole number above 0.");
+    }
+    let params = {};
+    if (fields.params.value.trim()) {
+      try {
+        params = JSON.parse(fields.params.value);
+      } catch {
+        throw new Error("The extra parameters are not valid JSON.");
+      }
+      if (!params || typeof params !== "object" || Array.isArray(params)) {
+        throw new Error("The extra parameters must be a JSON object.");
+      }
+    }
+    return {
+      name,
+      model,
+      baseUrl: url.href.replace(/\/+$/, ""),
+      apiKey: fields.apiKey.value.trim(),
+      temperature,
+      maxTokens,
+      params,
+    };
+  }
+
+  $("custom-add").addEventListener("click", () => openForm());
+  $("custom-cancel").addEventListener("click", closeForm);
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    let values;
+    try {
+      values = readForm();
+    } catch (error) {
+      showError(error.message);
+      return;
+    }
+    // Asked for before anything is awaited: the request only counts while the click still does.
+    const permission = chrome.permissions
+      .request({ origins: [originPattern(values.baseUrl)] })
+      .catch(() => false);
+
+    const isNew = !editing;
+    const provider = { id: editing?.id || `${CUSTOM_PREFIX}${crypto.randomUUID().slice(0, 8)}`, ...values };
+    customs = isNew ? [...customs, provider] : customs.map((p) => (p.id === provider.id ? provider : p));
+    verdicts.delete(provider.id);
+    await saveCustoms();
+    // A provider just added is one the user means to use, so it goes first rather than in the off pile.
+    setOrder(isNew ? [provider.id, ...getOrder()] : getOrder());
+    await permission;
+    closeForm();
+    renderList();
+  });
+
+  renderList();
 }
 
 main();
