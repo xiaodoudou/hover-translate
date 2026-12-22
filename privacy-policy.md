@@ -23,6 +23,10 @@ The text is sent to whichever of these you have enabled, in your chosen order:
 | Alibaba | `translate.alibaba.com` | https://rule.alibaba.com/rule/detail/2034.htm |
 | MyMemory | `api.mymemory.translated.net` | https://mymemory.translated.net/doc/privacy.php |
 
+If you add a provider of your own on the settings page (any OpenAI-compatible API), the text goes to
+the URL you entered, along with the API key you entered for it. Which service that is, and its
+policy, is your choice.
+
 Once the text reaches a provider it is subject to that provider's own policy, which is linked above.
 Note that MyMemory is a shared translation memory: text sent to it may be retained and reused in
 their public corpus. It is last in the default order for that reason. You can remove any provider
@@ -35,6 +39,8 @@ Two things, both local to your browser:
 - **Your settings**, in Chrome's extension storage: target language, display mode, provider order,
   trigger key, notice position and the loading delay. These sync through your Chrome profile if you
   have Chrome Sync enabled, exactly like any other extension setting.
+- **Providers you added yourself**, if any: their name, URL, model, parameters and API key. These are
+  kept in the extension's local storage only, are never synced, and are not readable by web pages.
 - **A short-lived cache** of recent translations, held in memory only so that repeating the same
   block does not send a second request. It is discarded when the page is closed.
 
@@ -49,8 +55,9 @@ Two things, both local to your browser:
 ## Permissions
 
 - `storage` holds your settings, nothing else.
-- The four host permissions are the translation endpoints listed above, and are the only hosts the
-  extension can contact.
+- The host permissions are the translation endpoints listed above. Further hosts are only reachable
+  if you grant them: all sites when you turn on image translation, or the one host of a provider you
+  add yourself, asked for when you save it.
 - The content script runs on the pages you visit because translation happens in place on the page you
   are reading. It stays inert until you press the trigger key.
 

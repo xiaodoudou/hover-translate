@@ -2,7 +2,8 @@
 // block the request and no page ever sees which services are being called.
 //
 // Three text providers, all free and none needing an account or an API key. Each was checked by hand
-// against the numbered <bN> tags this extension relies on before being wired in.
+// against the numbered <bN> tags this extension relies on before being wired in. Beside them, any
+// OpenAI-compatible endpoint the user sets up with their own key.
 
 import { hasScriptForeignTo, languageFromScript } from "./lib/script.js";
 import { unescapeEntities } from "./lib/entities.js";
@@ -32,20 +33,23 @@ async function throttle() {
 // put a provider on cool-down: a refusal or a malformed reply is about the text, not the service.
 const unreachable = (message) => Object.assign(new Error(message), { unreachable: true });
 
-async function fetchWithTimeout(url, options) {
+// A failed response rides along on the error, for callers whose service explains itself in the body.
+async function fetchWithTimeout(url, options, timeout = TIMEOUT) {
   const controller = new AbortController();
-  const abort = setTimeout(() => controller.abort(), TIMEOUT);
+  const abort = setTimeout(() => controller.abort(), timeout);
   let response;
   try {
     response = await fetch(url, { ...options, signal: controller.signal });
   } catch (error) {
-    if (controller.signal.aborted) throw unreachable(`timed out after ${TIMEOUT / 1000} s`);
+    if (controller.signal.aborted) throw unreachable(`timed out after ${timeout / 1000} s`);
     throw unreachable(`unreachable (${error?.message || error})`);
   } finally {
     clearTimeout(abort);
   }
-  if (response.status >= 500 || response.status === 429) throw unreachable(`HTTP ${response.status}`);
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (response.status >= 500 || response.status === 429) {
+    throw Object.assign(unreachable(`HTTP ${response.status}`), { response });
+  }
+  if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { response });
   return response;
 }
 
@@ -233,6 +237,131 @@ async function mymemory(texts, sourceLang, targetLang) {
     out.push(unescapeEntities(json.responseData.translatedText));
   }
   return { texts: out, detected: texts.map(() => source) };
+}
+
+// --- custom (OpenAI-compatible) -------------------------------------------
+// Set up on the settings page: a name, a Chat Completions endpoint, a key and a model. Kept in local
+// storage rather than sync so the key never leaves this browser, and only this worker and the
+// settings page read it: content scripts only ever see the id in providerOrder.
+export const CUSTOM_PREFIX = "custom:";
+// A model writes its answer token by token, and a long block on a local model takes a while.
+const CUSTOM_TIMEOUT = 60000;
+
+export function chatUrl(baseUrl) {
+  const url = String(baseUrl || "").trim().replace(/\/+$/, "");
+  return /\/chat\/completions$/i.test(url) ? url : `${url}/chat/completions`;
+}
+
+const languageName = (code) => {
+  try {
+    const name = new Intl.DisplayNames(["en"], { type: "language" }).of(code);
+    return name && name !== code ? `${name} (${code})` : code;
+  } catch {
+    return code;
+  }
+};
+
+function chatPrompt(sourceLang, targetLang) {
+  const from = sourceLang && sourceLang !== "auto" ? ` from ${languageName(sourceLang)}` : "";
+  return [
+    `You are a translation engine. Translate every string of the JSON array you are given${from} into ${languageName(targetLang)}.`,
+    "Tags such as <b0> and </b0> mark formatting: keep each one exactly as written, exactly once, around the words it wraps.",
+    "Keep HTML entities such as &amp; and &lt; as they are. Translate only; add no notes or explanations.",
+    'Answer with a JSON object and nothing else: {"source": "<ISO 639-1 code of the original language>", "translations": [one string per input string, in the same order]}',
+  ].join("\n");
+}
+
+// Reasoning models put their thinking first and many models fence JSON in markdown, so the reply is
+// taken from the first brace to the last once any <think> block is gone.
+export function parseChatReply(content, count) {
+  const text = String(content || "").replace(/<think>[\s\S]*?<\/think>/gi, "");
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  let json = null;
+  if (start >= 0 && end > start) {
+    try {
+      json = JSON.parse(text.slice(start, end + 1));
+    } catch {
+      /* reported below */
+    }
+  }
+  const list = json?.translations;
+  if (!Array.isArray(list) || list.length !== count || list.some((item) => typeof item !== "string")) {
+    throw new Error("reply was not the JSON asked for");
+  }
+  return { texts: list, source: typeof json.source === "string" && json.source ? json.source : null };
+}
+
+async function errorDetail(response) {
+  const body = await response?.text().catch(() => "");
+  if (!body) return "";
+  let detail = body;
+  try {
+    const json = JSON.parse(body);
+    const error = json?.error;
+    detail = typeof error === "string" ? error : error?.message || json?.message || body;
+  } catch {
+    /* plain text */
+  }
+  return String(detail).replace(/\s+/g, " ").trim().slice(0, 200);
+}
+
+export async function viaChat(provider, texts, sourceLang, targetLang) {
+  const body = {
+    ...(provider.params || {}),
+    model: provider.model,
+    messages: [
+      { role: "system", content: chatPrompt(sourceLang, targetLang) },
+      { role: "user", content: JSON.stringify(texts) },
+    ],
+  };
+  // Left out unless set: some models refuse any temperature but their own.
+  if (typeof provider.temperature === "number") body.temperature = provider.temperature;
+  if (typeof provider.maxTokens === "number") body.max_tokens = provider.maxTokens;
+
+  let response;
+  try {
+    response = await fetchWithTimeout(
+      chatUrl(provider.baseUrl),
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(provider.apiKey ? { authorization: `Bearer ${provider.apiKey}` } : {}),
+        },
+        body: JSON.stringify(body),
+        credentials: "omit",
+      },
+      CUSTOM_TIMEOUT,
+    );
+  } catch (error) {
+    const detail = await errorDetail(error.response);
+    if (detail) error.message = `${error.message}: ${detail}`;
+    throw error;
+  }
+
+  const json = await response.json().catch(() => null);
+  const content = json?.choices?.[0]?.message?.content;
+  if (typeof content !== "string") {
+    throw new Error(json?.error?.message || "unexpected response shape");
+  }
+  const { texts: out, source } = parseChatReply(content, texts.length);
+  return { texts: out.map((text) => tidyMarkers(unescapeEntities(text))), detected: texts.map(() => source) };
+}
+
+const localStore = globalThis.chrome?.storage?.local;
+
+// Read on every request rather than cached: the worker is short-lived anyway, and an edit on the
+// settings page then applies to the very next block.
+async function customProviders() {
+  if (!localStore) return [];
+  const { customProviders: saved } = await localStore.get("customProviders").catch(() => ({}));
+  return (Array.isArray(saved) ? saved : [])
+    .filter((provider) => String(provider?.id || "").startsWith(CUSTOM_PREFIX) && provider.baseUrl && provider.model)
+    .map((provider) => ({
+      id: provider.id,
+      run: (texts, sourceLang, targetLang) => viaChat(provider, texts, sourceLang, targetLang),
+    }));
 }
 
 // --- image OCR ------------------------------------------------------------
@@ -544,8 +673,12 @@ export function keepsMarkers(sent, got) {
 // forced, and anything unrecognised falls back to the full list rather than failing outright.
 export async function translate(texts, targetLang, preferred, sourceLang = "auto") {
   const wanted = typeof preferred === "string" ? [preferred] : preferred;
+  const known = new Map(BY_ID);
+  if ((Array.isArray(wanted) ? wanted : []).some((id) => String(id).startsWith(CUSTOM_PREFIX))) {
+    for (const provider of await customProviders()) known.set(provider.id, provider);
+  }
   let order = (Array.isArray(wanted) ? wanted : [])
-    .map((id) => BY_ID.get(id))
+    .map((id) => known.get(id))
     .filter(Boolean);
   if (!order.length) order.push(...PROVIDERS);
   await restored;

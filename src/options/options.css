@@ -230,6 +230,8 @@ label.check {
 
 select,
 input[type="range"],
+#custom-form input,
+#custom-form textarea,
 button {
   width: 100%;
   box-sizing: border-box;
@@ -333,6 +335,47 @@ button.small {
   background: var(--bg);
   color: var(--fg);
   border-color: var(--line);
+}
+
+#custom-form input,
+#custom-form textarea {
+  padding: 5px 6px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+#custom-form textarea {
+  resize: vertical;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+}
+
+#custom-form {
+  margin-top: 10px;
+}
+
+button.secondary {
+  background: var(--bg);
+  border-color: var(--line);
+  color: var(--fg);
+}
+
+.custom-list:empty {
+  display: none;
+}
+
+/* Text buttons, unlike the arrows of the order list above. */
+.custom-list button {
+  width: auto;
+  padding: 1px 8px;
+}
+
+.custom-list small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 progress {

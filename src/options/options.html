@@ -129,6 +129,60 @@
     </section>
   </div>
 
+  <div class="row one">
+    <section class="card" id="custom">
+      <h3>Your own providers</h3>
+      <p class="hint">Any service that speaks the OpenAI Chat Completions API, hosted or running on
+      your own machine. Once added it joins the provider list above like any other, failover
+      included.</p>
+      <ul id="custom-list" class="providers custom-list"></ul>
+      <div class="inline end">
+        <button id="custom-add" class="small">Add a provider</button>
+      </div>
+
+      <form id="custom-form" hidden>
+        <div class="split">
+          <div>
+            <label for="custom-name">Name</label>
+            <input id="custom-name" required maxlength="40" placeholder="My LLM">
+          </div>
+          <div>
+            <label for="custom-model">Model</label>
+            <input id="custom-model" required placeholder="gpt-4o-mini, qwen-plus, deepseek-chat">
+          </div>
+          <div>
+            <label for="custom-url">API base URL</label>
+            <input id="custom-url" type="url" required placeholder="https://api.openai.com/v1">
+            <p class="hint italic">The part before /chat/completions. A full URL ending in
+            /chat/completions works too.</p>
+          </div>
+          <div>
+            <label for="custom-key">API key</label>
+            <input id="custom-key" type="password" autocomplete="off" placeholder="Empty for none">
+            <p class="hint italic">Kept in this browser only: never synced, never shown to a web
+            page, and sent to nothing but the URL beside it.</p>
+          </div>
+          <div>
+            <label for="custom-temperature">Temperature</label>
+            <input id="custom-temperature" type="number" min="0" max="2" step="0.1" placeholder="Model default">
+          </div>
+          <div>
+            <label for="custom-max-tokens">Max tokens</label>
+            <input id="custom-max-tokens" type="number" min="1" step="1" placeholder="Model default">
+          </div>
+        </div>
+        <label for="custom-params">Extra request parameters</label>
+        <textarea id="custom-params" rows="2" spellcheck="false" placeholder='{"top_p": 0.9}'></textarea>
+        <p class="hint italic">Optional JSON object, merged into every request body as it is.</p>
+        <p id="custom-error" class="hint bad" hidden></p>
+        <div class="inline end">
+          <button type="button" id="custom-cancel" class="small secondary">Cancel</button>
+          <button type="submit" id="custom-save" class="small">Save</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
   <div class="band">
     <h2>Translating a selection</h2>
     <p>Select any text and tap the key on it, and only those words are replaced. Text selected in a
