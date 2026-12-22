@@ -8,7 +8,7 @@
 [![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](https://github.com/xiaodoudou/hover-translate/blob/main/LICENSE)
 [![Stars](https://img.shields.io/github/stars/xiaodoudou/hover-translate?style=flat-square&color=yellow)](https://github.com/xiaodoudou/hover-translate/stargazers)
 [![Chrome](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?style=flat-square)](https://github.com/xiaodoudou/hover-translate/blob/main/manifest.json)
-[![Install](https://img.shields.io/badge/Install-unpacked-success?style=flat-square)](#install)
+[![Chrome Web Store](https://img.shields.io/chrome-web-store/v/kfjkdokcaomdbhmmmemdganempalhbgn?style=flat-square&label=Chrome%20Web%20Store&color=success)](https://chromewebstore.google.com/detail/kfjkdokcaomdbhmmmemdganempalhbgn)
 
 **Translates whatever is under your pointer, text or image.** Point at it, tap <kbd>Ctrl</kbd>, and
 it is translated in place. Tap it again to get the original back, <kbd>Esc</kbd> restores the whole
@@ -87,16 +87,22 @@ the failover moves on to Lens.
 
 ## Install
 
-1. Open `chrome://extensions` and turn on **Developer mode**.
-2. **Load unpacked**, and pick this folder.
-3. Open its settings from **Details** on that page, then **Extension options**, and choose your
-   target language, display mode and provider order. There is no toolbar button: the extension is
-   worked entirely from the keyboard, so it takes no room in the toolbar.
+Get it from the [Chrome Web Store](https://chromewebstore.google.com/detail/kfjkdokcaomdbhmmmemdganempalhbgn).
+It updates itself from there.
+
+Then open its settings from **Details** in `chrome://extensions`, then **Extension options**, and
+choose your target language, display mode and provider order. There is no toolbar button: the
+extension is worked entirely from the keyboard, so it takes no room in the toolbar.
 
 A fresh install opens that page by itself, since with nothing in the toolbar there would otherwise be
 nothing to find.
 
 ![The settings page, its How to use card opening and the page scrolling through each group of settings](docs/demo-settings.gif)
+
+To run a build the store does not have yet, such as a fresh [release](https://github.com/xiaodoudou/hover-translate/releases/latest)
+or this repository's own folder: open `chrome://extensions`, turn on **Developer mode**, click
+**Load unpacked** and pick the unzipped folder. Turn the store copy off first, or both will answer
+the same key.
 
 ## Use
 
